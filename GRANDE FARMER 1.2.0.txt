@@ -1,0 +1,296 @@
+// ==UserScript==
+// @name         Крокодил бот
+// @namespace    croc-bot
+// @version      1.2
+// @match        https://vk.com/*
+// @match        https://vk.ru/*
+// @run-at       document-idle
+// @noframes
+// @grant        GM_xmlhttpRequest
+// @connect      api.vk.com
+// @connect      vk.com
+// @connect      vk.ru
+// @connect      userapi.com
+// ==/UserScript==
+
+(function () {
+  'use strict';
+
+  const TOKEN = '';
+  const CHAT = 2000000194;
+  const GAME = -188905432;
+  const REACT_TO_OWN = false;
+  const MAX_WORDS = 4;
+  const SKIP = ['баланс', 'крокодил'];
+  const AUTO_PLAY = true;
+  const START_TEXT = '/крокодил';
+  const ME = '';
+  const MAX_IN_ROW = 2;
+  const WAIT = 5000;
+  const DELAY = 0;
+  const EDIT_OWN_WITH_PING = false;
+
+  const log = (s) => console.log('[croc]', s);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const simple = (s) => (s || '').toLowerCase().replace(/[^a-zа-яё0-9]/g, '');
+
+  const myId = Math.random().toString(36).slice(2);
+  function lock() {
+    try {
+      const l = JSON.parse(localStorage.getItem('croc_lock') || 'null');
+      const now = Date.now();
+      if (!l || l.id === myId || now - l.t > 6000) {
+        localStorage.setItem('croc_lock', JSON.stringify({ id: myId, t: now }));
+        return true;
+      }
+      return false;
+    } catch (e) {
+      return true;
+    }
+  }
+  let active = lock();
+  setInterval(() => { active = lock(); }, 2000);
+
+  function get(url) {
+    return new Promise((ok, fail) => {
+      GM_xmlhttpRequest({
+        method: 'GET',
+        url: url,
+        timeout: 45000,
+        onload: (r) => {
+          try { ok(JSON.parse(r.responseText)); } catch (e) { fail(e); }
+        },
+        onerror: () => fail(new Error('network')),
+        ontimeout: () => fail(new Error('timeout')),
+      });
+    });
+  }
+
+  async function vk(method, params) {
+    const q = new URLSearchParams(Object.assign({ access_token: TOKEN, v: '5.199' }, params));
+    const j = await get('https://api.vk.com/method/' + method + '?' + q);
+    if (j.error) throw new Error(method + ': ' + j.error.error_msg);
+    return j.response;
+  }
+
+  function send(text) {
+    return vk('messages.send', {
+      peer_id: CHAT,
+      message: text,
+      random_id: Math.floor(Math.random() * 2147483647),
+    }).then(() => log('отправил: ' + text)).catch((e) => log('не отправилось: ' + e.message));
+  }
+
+  const capsRe = /Загаданное слово:[ \t]*([А-ЯЁA-Z0-9-]+(?:[ \t]+[А-ЯЁA-Z0-9-]+)*)/;
+  const plainRe = /Загаданное слово:[ \t]*(.+?)(?:\s*(?:Объясняйте|[\n\r])|$)/i;
+
+  function getWord(text) {
+    const m = capsRe.exec(text) || plainRe.exec(text);
+    return m ? m[1].trim().toLowerCase() : '';
+  }
+
+  let prev = { word: '', time: 0 };
+  function sendWord(w) {
+    const now = Date.now();
+    if (w === prev.word && now - prev.time < 20000) return;
+    prev = { word: w, time: now };
+    send('/' + w);
+  }
+
+  function fromGame(msg) {
+    const res = [];
+    function walk(m) {
+      if (!m) return;
+      (m.fwd_messages || []).forEach((f) => {
+        if (f.from_id === GAME) res.push(f.text || '');
+        walk(f);
+      });
+      if (m.reply_message) {
+        if (m.reply_message.from_id === GAME) res.push(m.reply_message.text || '');
+        walk(m.reply_message);
+      }
+    }
+    walk(msg);
+    return res;
+  }
+
+  const clean = (s) => (s || '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&');
+
+  const endRe = /играть\s+ещ[её]|угадал/i;
+  const startRe = /^\/крокодил|играть\s+ещ[её]/i;
+  let on = true, pingOn = true, lastPing = '—', streak = 0, mine = false, seq = 0, someoneStarted = false;
+  const measured = new Set();
+
+  async function measureOwn(msgId, msgTs, origText) {
+    if (!pingOn || !active || !msgId || measured.has(msgId)) return;
+    measured.add(msgId);
+    if (measured.size > 200) measured.delete(measured.values().next().value);
+
+    const lpMs = msgTs ? Math.max(0, Math.round(Date.now() - msgTs * 1000)) : null;
+    const t0 = performance.now();
+    try {
+      await vk('messages.getById', { message_ids: msgId });
+    } catch (e) {
+      log('ping: ' + e.message);
+      return;
+    }
+    const apiMs = Math.round(performance.now() - t0);
+    lastPing = lpMs !== null ? `${apiMs} мс (LP ~${lpMs} мс)` : `${apiMs} мс`;
+    log('пинг своего сообщения: ' + lastPing);
+    redraw();
+
+    if (EDIT_OWN_WITH_PING && origText && !origText.includes('[пинг:')) {
+      vk('messages.edit', {
+        peer_id: CHAT,
+        message_id: msgId,
+        message: `${origText} [пинг: ${apiMs} мс]`,
+      }).catch((e) => log('edit: ' + e.message));
+    }
+  }
+
+  async function roundEnded(text) {
+    if (!AUTO_PLAY || !on) return;
+    const m = text.match(/ведущему\s+([^\n]{1,80})/i);
+    const wasMe = m ? simple(m[1]).includes(simple(ME)) : mine;
+    mine = false;
+    streak = wasMe ? streak + 1 : 0;
+    const my = ++seq;
+    someoneStarted = false;
+    redraw();
+
+    if (streak >= MAX_IN_ROW) {
+      setStatus('жду ' + WAIT / 1000 + ' сек');
+      await sleep(WAIT);
+    } else if (DELAY > 0) {
+      await sleep(DELAY);
+    }
+    if (my !== seq) return;
+    if (someoneStarted) return;
+    if (!on) return;
+    await send(START_TEXT);
+    mine = true;
+    setStatus('отправил ' + START_TEXT);
+  }
+
+  async function onMessage(u) {
+    const flags = u[2];
+    const peer = u[3];
+    const text = clean(u[5]).trim();
+    const extra = u[6] || {};
+    const att = u[7] || {};
+    const isMine = !!(flags & 2);
+    const from = extra.from !== undefined ? Number(extra.from) : peer;
+    const forwarded = 'fwd' in att || 'reply' in att;
+
+    if (isMine && peer === CHAT) {
+      measureOwn(u[1], u[4], text);
+    }
+
+    if (!on) return;
+
+    if (peer === CHAT && (forwarded || !text)) {
+      try {
+        const res = await vk('messages.getById', { message_ids: u[1] });
+        const item = res && res.items && res.items[0];
+        if (item) {
+          for (const t of fromGame(item)) {
+            const w = getWord(t);
+            if (w) { sendWord(w); break; }
+          }
+        }
+      } catch (e) {
+        log('getById: ' + e.message);
+      }
+    }
+    if (!text) return;
+
+    if (from === GAME || peer === GAME) {
+      if (peer === CHAT && endRe.test(text)) {
+        roundEnded(text).catch((e) => log('ошибка: ' + e.message));
+        return;
+      }
+      const w = getWord(text);
+      if (w) {
+        sendWord(w);
+      } else if (peer === CHAT && /ведущ/i.test(text)) {
+        someoneStarted = true;
+      }
+      return;
+    }
+
+    if (peer !== CHAT) return;
+
+    if (startRe.test(text)) someoneStarted = true;
+
+    if (isMine && !REACT_TO_OWN) return;
+    if (!text.startsWith('/') || text.length < 2) return;
+    const out = text.slice(1).trim();
+    if (!out) return;
+    const words = out.split(/\s+/);
+    if (words.length > MAX_WORDS) return;
+    if (SKIP.includes(words[0].toLowerCase())) return;
+    send(out);
+  }
+
+  async function listen() {
+    let srv = null;
+    for (;;) {
+      if (!active) { srv = null; await sleep(1000); continue; }
+      try {
+        if (!srv) {
+          srv = await vk('messages.getLongPollServer', { need_pts: 0, lp_version: 3 });
+          setStatus('слушаю');
+        }
+        const r = await get('https://' + srv.server + '?act=a_check&key=' + encodeURIComponent(srv.key) +
+          '&ts=' + srv.ts + '&wait=25&mode=170&version=3');
+        if (r.failed) {
+          if (r.failed === 1) srv.ts = r.ts; else srv = null;
+          continue;
+        }
+        srv.ts = r.ts;
+        if (!active) continue;
+        (r.updates || []).forEach((u) => {
+          if (u[0] === 4) onMessage(u).catch((e) => log('ошибка: ' + e.message));
+        });
+      } catch (e) {
+        log('нет связи, пробую снова: ' + e.message);
+        srv = null;
+        await sleep(3000);
+      }
+    }
+  }
+
+  let badge = null, crocBtn = null, pingBtn = null, status = 'запуск';
+  function setStatus(s) { status = s; redraw(); }
+  function redraw() {
+    if (!badge) return;
+    crocBtn.textContent = '🐊 ' + (on ? 'вкл' : 'выкл') + (active ? '' : ' (другая вкладка)') +
+      ' · подряд: ' + streak + ' · ' + status;
+    crocBtn.style.opacity = on ? '1' : '0.5';
+    pingBtn.textContent = '📶 пинг: ' + (pingOn ? lastPing : 'выкл');
+    pingBtn.style.opacity = pingOn ? '1' : '0.5';
+  }
+
+  badge = document.createElement('div');
+  badge.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:2147483647;display:flex;gap:6px;' +
+    'font:12px sans-serif;user-select:none;';
+
+  crocBtn = document.createElement('div');
+  crocBtn.style.cssText = 'background:#222;color:#fff;padding:5px 9px;border-radius:8px;cursor:pointer;';
+  crocBtn.addEventListener('click', () => { on = !on; redraw(); });
+
+  pingBtn = document.createElement('div');
+  pingBtn.style.cssText = 'background:#222;color:#fff;padding:5px 9px;border-radius:8px;cursor:pointer;';
+  pingBtn.addEventListener('click', () => { pingOn = !pingOn; redraw(); });
+
+  badge.append(crocBtn, pingBtn);
+  document.body.appendChild(badge);
+  redraw();
+
+  listen();
+})();
