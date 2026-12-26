@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+import asyncio
+import aiohttp
+import html
+import re
+import time
+import random
+import sys
+
+TOKEN = ''
+CHAT  = 2000000194
+GAME  = -188905432
+
+REACT_TO_OWN = False
+MAX_WORDS    = 4
+SKIP         = ['баланс', 'крокодил']
+AUTO_PLAY    = True
+START_TEXT   = '/крокодил'
+ME           = ''
+MAX_IN_ROW   = 2
+WAIT         = 5000
+DELAY        = 0
+IDLE_TIMEOUT = 30
+
+API_URL     = 'https://api.vk.com/method/'
+API_VERSION = '5.199'
+
+
+def log(s):
+    print(f'[croc] {s}', flush=True)
+
+
+def simple(s):
+    return re.sub(r'[^a-zа-яё0-9]', '', (s or '').lower())
+
+
+CAPS_RE  = re.compile(r'Загаданное слово:[ \t]*([А-ЯЁA-Z0-9-]+(?:[ \t]+[А-ЯЁA-Z0-9-]+)*)')
+PLAIN_RE = re.compile(r'Загаданное слово:[ \t]*(.+?)(?:\s*(?:Объясняйте|[\n\r])|$)', re.IGNORECASE)
+END_RE   = re.compile(r'играть\s+ещ[её]|угадал', re.IGNORECASE)
+START_RE = re.compile(r'^\/крокодил|играть\s+ещ[её]', re.IGNORECASE)
+
+
+def get_word(text):
+    m = CAPS_RE.search(text) or PLAIN_RE.search(text)
+    return m.group(1).strip().lower() if m else ''
+
+
+def clean(s):
+    s = s or ''
+    s = re.sub(r'<br\s*/?>', '\n', s, flags=re.IGNORECASE)
+    return html.unescape(s)
+
+
+class State:
+    on = True
+    someone_started = False
+    streak = 0
+    mine = False
+    seq = 0
+    prev_word = ''
+    prev_time = 0.0
+    last_game_ts = time.time()
+    idle_busy = False
+
+
+st = State()
+
+
+async def vk(session, method, params):
+    p = dict(params)
+    p['access_token'] = TOKEN
+    p['v'] = API_VERSION
+    async with session.get(API_URL + method, params=p) as r:
+        j = await r.json()
+    if 'error' in j:
+        raise RuntimeError(f"{method}: {j['error']['error_msg']}")
+    return j['response']
+
+
+async def send(session, text):
+    try:
+        await vk(session, 'messages.send', {
+            'peer_id': CHAT,
+            'message': text,
+            'random_id': random.randint(0, 2147483646),
+        })
+        log(f'отправил: {text}')
+        if text == START_TEXT:
+            st.last_game_ts = time.time()
+    except Exception as e:
+        log(f'не отправилось: {e}')
+
+
+async def send_word(session, w):
+    now = time.time()
+    if w == st.prev_word and now - st.prev_time < 20:
+        return
+    st.prev_word = w
+    st.prev_time = now
+    await send(session, '/' + w)
+
+
+def from_game(msg):
+    res = []
+
+    def walk(m):
+        if not m:
+            return
+        for f in m.get('fwd_messages') or []:
+            if f.get('from_id') == GAME:
+                res.append(f.get('text') or '')
+            walk(f)
+        rm = m.get('reply_message')
+        if rm:
+            if rm.get('from_id') == GAME:
+                res.append(rm.get('text') or '')
+            walk(rm)
+
+    walk(msg)
+    return res
+
+
+async def round_ended(session, text):
+    if not AUTO_PLAY or not st.on:
+        return
+    m = re.search(r'ведущему\s+([^\n]{1,80})', text, re.IGNORECASE)
+    if m and ME:
+        was_me = simple(m.group(1)).find(simple(ME)) >= 0
+    else:
+        was_me = st.mine
+    st.mine = False
+    st.streak = st.streak + 1 if was_me else 0
+    st.seq += 1
+    my_seq = st.seq
+    st.someone_started = False
+    log(f'раунд кончился · подряд: {st.streak}')
+
+    if st.streak >= MAX_IN_ROW:
+        log(f'жду {WAIT / 1000:.1f} сек')
+        await asyncio.sleep(WAIT / 1000)
+    elif DELAY > 0:
+        await asyncio.sleep(DELAY / 1000)
+
+    if my_seq != st.seq or st.someone_started or not st.on:
+        return
+    await send(session, START_TEXT)
+    st.mine = True
+
+
+async def on_message(session, u):
+    flags   = u[2]
+    peer    = u[3]
+    text    = clean(u[5]).strip()
+    extra   = u[6] if len(u) > 6 and isinstance(u[6], dict) else {}
+    att     = u[7] if len(u) > 7 and isinstance(u[7], dict) else {}
+    msg_id  = u[1]
+
+    is_mine = bool(flags & 2)
+    from_id = extra.get('from', extra.get('from_id', peer))
+    if from_id is not None:
+        from_id = int(from_id)
+
+    forwarded = (
+        ('fwd' in att) or ('reply' in att) or
+        ('fwd' in extra) or ('reply' in extra)
+    )
+
+    if not st.on:
+        return
+
+    if peer == CHAT and (forwarded or not text):
+        try:
+            res = await vk(session, 'messages.getById', {'message_ids': msg_id})
+            item = (res.get('items') or [None])[0]
+            if item:
+                for t in from_game(item):
+                    w = get_word(t)
+                    if w:
+                        await send_word(session, w)
+                        break
+        except Exception as e:
+            log(f'getById: {e}')
+
+    if not text:
+        return
+
+    if from_id == GAME or peer == GAME:
+        st.last_game_ts = time.time()
+        if peer == CHAT and END_RE.search(text):
+            await round_ended(session, text)
+            return
+        w = get_word(text)
+        if w:
+            await send_word(session, w)
+        elif peer == CHAT and re.search(r'ведущ', text, re.IGNORECASE):
+            st.someone_started = True
+        return
+
+    if peer != CHAT:
+        return
+
+    if START_RE.search(text):
+        st.someone_started = True
+
+    if is_mine and not REACT_TO_OWN:
+        return
+    if not text.startswith('/') or len(text) < 2:
+        return
+    out = text[1:].strip()
+    if not out:
+        return
+    words = out.split()
+    if len(words) > MAX_WORDS:
+        return
+    if words[0].lower() in SKIP:
+        return
+    await send(session, out)
+
+
+async def idle_timer(session):
+    while True:
+        await asyncio.sleep(1)
+        if not st.on or not AUTO_PLAY or st.idle_busy:
+            continue
+        if time.time() - st.last_game_ts < IDLE_TIMEOUT:
+            continue
+        st.idle_busy = True
+        st.last_game_ts = time.time()
+        try:
+            await send(session, START_TEXT)
+            st.mine = True
+            log('автостарт после 30 сек тишины')
+        finally:
+            st.idle_busy = False
+
+
+async def listen(session):
+    srv = None
+    while True:
+        try:
+            if srv is None:
+                srv = await vk(session, 'messages.getLongPollServer',
+                               {'need_pts': 0, 'lp_version': 3})
+                log('слушаю')
+            url = f"https://{srv['server']}"
+            params = {
+                'act': 'a_check',
+                'key': srv['key'],
+                'ts':  srv['ts'],
+                'wait': 25,
+                'mode': 170,
+                'version': 3,
+            }
+            async with session.get(url, params=params) as r:
+                j = await r.json()
+            if j.get('failed'):
+                if j['failed'] == 1:
+                    srv['ts'] = j['ts']
+                else:
+                    srv = None
+                continue
+            srv['ts'] = j['ts']
+            for u in j.get('updates') or []:
+                if u[0] == 4:
+                    try:
+                        await on_message(session, u)
+                    except Exception as e:
+                        log(f'ошибка: {e}')
+        except Exception as e:
+            log(f'нет связи, пробую снова: {e}')
+            srv = None
+            await asyncio.sleep(3)
+
+
+async def main():
+    if not TOKEN:
+        log('УКАЖИ TOKEN в bot.py!')
+        sys.exit(1)
+    log('запуск')
+    async with aiohttp.ClientSession() as session:
+        asyncio.create_task(idle_timer(session))
+        await listen(session)
+
+
+if __name__ == '__main__':
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        log('остановлено')
