@@ -1,0 +1,249 @@
+================================================================================
+CROCODILE BOT / КРОКОДИЛ-БОТ — INSTRUCTION / ИНСТРУКЦИЯ
+================================================================================
+
+================================================================================
+PART 1 — RUSSIAN / ЧАСТЬ 1 — РУССКИЙ
+================================================================================
+
+--------------------------------------------------------------------------------
+1. ПОЛУЧЕНИЕ ТОКЕНА (ACCESS TOKEN)
+--------------------------------------------------------------------------------
+
+1.1. Открой сайт: https://vkhost.github.io/
+1.2. Выбери приложение: нажми кнопку «VK.com» (или «vk.com»).
+     ⚠️ ВАЖНО: используй именно VK.com, а не «Kate Mobile», «VK Admin»,
+     «Маруся» и другие. Для бота нужен токен, полученный через vk.com.
+1.3. Нажми «Разрешить» (Allow). Откроется страница с адресной строкой.
+1.4. В адресной строке найди фрагмент:
+     #access_token=XXXXXXXXXX&expires_in=...
+1.5. Скопируй ВСЁ, что находится:
+     - НАЧИНАЕТСЯ сразу после   access_token=
+     - ЗАКАНЧИВАЕТСЯ перед      &expires_in
+     Пример: если в строке
+     #access_token=vk1.a.abc123XYZ&expires_in=86400
+     то токен = vk1.a.abc123XYZ
+1.6. Токен обычно начинается с «vk1.a.» и представляет собой длинную строку
+     из букв, цифр и символов. Не копируй вместе с «access_token=» или «&».
+1.7. Сохрани токен — он понадобится в коде (параметр TOKEN).
+
+--------------------------------------------------------------------------------
+2. ПОЧЕМУ ТОКЕН МОЖЕТ ПЕРЕСТАТЬ РАБОТАТЬ
+--------------------------------------------------------------------------------
+
+Токен может «сгореть» по нескольким причинам:
+
+• СМЕНА IP-АДРЕСА. Некоторые токены привязаны к IP. Если ты получил токен
+  с одного IP, а бот запускаешь с другого — сервер VK может ответить ошибкой
+  «ip подключения не соответствует ip получения токена». В этом случае нужно
+  получить НОВЫЙ токен с того же IP/устройства, где работает бот.
+
+• VPN. Если ты включил VPN, IP меняется. Токен, полученный без VPN, может
+  перестать работать. И наоборот: токен, полученный через VPN, может не
+  работать без VPN. Решение — получать токен и запускать бота с одного и того
+  же IP (без VPN или всегда с одним и тем же VPN).
+
+• СРОК ЖИЗНИ. Токены, выданные через Implicit Flow (vkhost), могут жить
+  1 день. Если через день бот пишет «Invalid access token» — получи новый токен
+  тем же способом и замени в коде.
+
+• СМЕНА ПАРОЛЯ ВК. Если пароль аккаунта ВК был изменён, токен аннулируется
+  автоматически. Нужно получить новый.
+
+• ПОДОЗРИТЕЛЬНАЯ АКТИВНОСТЬ. При резком всплеске запросов или странной
+  активности VK может отозвать токен. Получи новый и не запускай слишком
+  агрессивно.
+
+• Если токен перестал работать — просто получи НОВЫЙ на vkhost.github.io
+  (выбрав vk.com) и замени строку TOKEN в коде.
+
+--------------------------------------------------------------------------------
+3. НАСТРОЙКА TAMPERMONKEY (ПК / БРАУЗЕР)
+--------------------------------------------------------------------------------
+
+3.1. Установи расширение Tampermonkey (Chrome / Edge / Firefox).
+3.2. ВАЖНО: в Chrome/Edge версии Tampermonkey 5.3+ нужно включить
+     разрешение на userscript'ы.
+     • Открой chrome://extensions (или edge://extensions).
+     • Найди Tampermonkey → «Подробнее» / «Сведения».
+     • Включи переключатель «Разрешить пользовательские скрипты»
+       (Allow user scripts) ИЛИ включи «Режим разработчика» (Developer mode).
+3.3. Открой панель Tampermonkey → «Создать новый скрипт» (Create a new script).
+3.4. Вставь код скрипта (файл для ПК / PC-версия) полностью.
+3.5. В коде найди строку:  const TOKEN = '';
+     Вставь свой токен между кавычками:  const TOKEN = 'vk1.a.xxxxx';
+3.6. Проверь остальные параметры (CHAT, GAME, ME и т.д.) — при необходимости
+     измени под свой чат/игру.
+3.7. Сохрани скрипт (Ctrl+S). Убедись, что он включён (зелёный переключатель).
+3.8. Открой https://vk.com/ — скрипт должен запуститься. Внизу слева
+     появится бейдж «🐊 вкл» и «📶 пинг».
+3.9. Если скрипт не запускается — проверь, что разрешение userscript'ов
+     включено (п. 3.2), и что скрипт активен в списке Tampermonkey.
+
+--------------------------------------------------------------------------------
+4. ЗАПУСК НА ТЕЛЕФОНЕ (TERMUX + PYTHON)
+--------------------------------------------------------------------------------
+
+4.1. Установи Termux (рекомендуется из F-Droid, не из Play Store).
+4.2. Открой Termux и выполни команды по очереди:
+     pkg update && pkg upgrade
+     pkg install python
+     pip install aiohttp
+4.3. Создай файл скрипта:
+     nano bot.py
+     (или используй любой редактор: cat > bot.py << 'EOF' ... EOF)
+4.4. Вставь в файл Python-код (файл MOBILE PYTHON / мобильная версия).
+4.5. В коде найди строку:  TOKEN = ''
+     Вставь свой токен:  TOKEN = 'vk1.a.xxxxx'
+4.6. При необходимости поправь CHAT, GAME, ME под свой чат/игру.
+4.7. Сохрани файл (в nano: Ctrl+O, Enter, Ctrl+X).
+4.8. Сделай файл исполняемым (необязательно, но удобно):
+     chmod +x bot.py
+4.9. Запусти бота:
+     python bot.py
+     или (если chmod +x):
+     ./bot.py
+4.10. Чтобы бот работал в фоне при свёрнутом Termux:
+     termux-wake-lock
+     nohup python bot.py > bot.log 2>&1 &
+4.11. Отключи оптимизацию батареи для Termux:
+     Настройки Android → Приложения → Termux → Батарея → «Без ограничений».
+     (На Xiaomi/Huawei/Samsung также разреши автозапуск.)
+4.12. VK-приложение на телефоне можно не открывать — бот работает через API
+     самостоятельно. Результаты увидишь в чате, когда откроешь VK.
+
+--------------------------------------------------------------------------------
+5. ЧТО ПРОВЕРИТЬ, ЕСЛИ НЕ РАБОТАЕТ
+--------------------------------------------------------------------------------
+
+• Токен скопирован без «access_token=» и без «&expires_in»?
+• Токен получен через vk.com (а не другое приложение)?
+• IP при получении токена и при запуске бота совпадает (VPN выключен)?
+• В Tampermonkey включено «Разрешить пользовательские скрипты»?
+• В Termux установлен aiohttp (pip install aiohttp)?
+• CHAT и GAME в коде соответствуют твоему чату и сообществу игры?
+• Токен не «сгорел» (попробуй получить новый)?
+
+================================================================================
+PART 2 — ENGLISH / ЧАСТЬ 2 — АНГЛИЙСКИЙ
+================================================================================
+
+--------------------------------------------------------------------------------
+1. GETTING AN ACCESS TOKEN
+--------------------------------------------------------------------------------
+
+1.1. Open: https://vkhost.github.io/
+1.2. Choose the application: click the «VK.com» button.
+     ⚠️ IMPORTANT: use VK.com, NOT “Kate Mobile”, “VK Admin”, “Marusia”, etc.
+     The bot needs a token obtained via vk.com.
+1.3. Click “Allow” (Разрешить). A page with an address bar will open.
+1.4. In the address bar, find the fragment:
+     #access_token=XXXXXXXXXX&expires_in=...
+1.5. Copy EVERYTHING that is:
+     - STARTS right after        access_token=
+     - ENDS before               &expires_in
+     Example: if the URL contains
+     #access_token=vk1.a.abc123XYZ&expires_in=86400
+     then the token is vk1.a.abc123XYZ
+1.6. The token usually starts with “vk1.a.” and is a long string of letters,
+     digits, and symbols. Do NOT copy “access_token=” or “&”.
+1.7. Save the token — you will need it in the code (parameter TOKEN).
+
+--------------------------------------------------------------------------------
+2. WHY A TOKEN MAY STOP WORKING
+--------------------------------------------------------------------------------
+
+A token can “burn out” for several reasons:
+
+• IP ADDRESS CHANGE. Some tokens are bound to an IP. If you obtained the token
+  from one IP but run the bot from another, VK may return an error:
+  “connection IP does not match the token’s IP”. In this case, get a NEW token
+  from the same IP/device where the bot runs.
+
+• VPN. Turning on a VPN changes your IP. A token obtained without VPN may stop
+  working. Conversely, a token obtained via VPN may fail without it. Solution:
+  obtain the token and run the bot from the same IP (no VPN or the same VPN).
+
+• LIFETIME. Tokens issued via Implicit Flow (vkhost) may live for 1 day.
+  If the bot reports “Invalid access token” after a day, get a new token the
+  same way and replace it in the code.
+
+• VK PASSWORD CHANGE. If the VK account password was changed, the token is
+  revoked automatically. You need to get a new one.
+
+• SUSPICIOUS ACTIVITY. With a sharp spike in requests or strange activity,
+  VK may revoke the token. Get a new one and do not run too aggressively.
+
+• If the token stops working — simply get a NEW one at vkhost.github.io
+  (choose vk.com) and replace the TOKEN line in the code.
+
+--------------------------------------------------------------------------------
+3. TAMPERMONKEY SETUP (PC / BROWSER)
+--------------------------------------------------------------------------------
+
+3.1. Install the Tampermonkey extension (Chrome / Edge / Firefox).
+3.2. IMPORTANT: in Chrome/Edge with Tampermonkey 5.3+, you must enable
+     permission for userscripts.
+     • Open chrome://extensions (or edge://extensions).
+     • Find Tampermonkey → “Details” (Подробнее / Сведения).
+     • Enable the “Allow user scripts” toggle OR enable “Developer mode”.
+3.3. Open the Tampermonkey dashboard → “Create a new script”.
+3.4. Paste the full script code (PC version file).
+3.5. In the code, find the line:  const TOKEN = '';
+     Insert your token between the quotes:  const TOKEN = 'vk1.a.xxxxx';
+3.6. Check the other parameters (CHAT, GAME, ME, etc.) — adjust them for your
+     chat/game if needed.
+3.7. Save the script (Ctrl+S). Make sure it is enabled (green toggle).
+3.8. Open https://vk.com/ — the script should start. A badge “🐊 вкл” and
+     “📶 пинг” will appear at the bottom left.
+3.9. If the script does not start — check that “Allow user scripts” is enabled
+     (step 3.2) and that the script is active in the Tampermonkey list.
+
+--------------------------------------------------------------------------------
+4. RUNNING ON A PHONE (TERMUX + PYTHON)
+--------------------------------------------------------------------------------
+
+4.1. Install Termux (recommended from F-Droid, not Play Store).
+4.2. Open Termux and run the commands one by one:
+     pkg update && pkg upgrade
+     pkg install python
+     pip install aiohttp
+4.3. Create the script file:
+     nano bot.py
+     (or use any editor: cat > bot.py << 'EOF' ... EOF)
+4.4. Paste the Python code (MOBILE PYTHON file) into the file.
+4.5. In the code, find the line:  TOKEN = ''
+     Insert your token:  TOKEN = 'vk1.a.xxxxx'
+4.6. Adjust CHAT, GAME, ME for your chat/game if needed.
+4.7. Save the file (in nano: Ctrl+O, Enter, Ctrl+X).
+4.8. Make the file executable (optional but convenient):
+     chmod +x bot.py
+4.9. Run the bot:
+     python bot.py
+     or (if chmod +x):
+     ./bot.py
+4.10. To keep the bot running in the background when Termux is minimized:
+     termux-wake-lock
+     nohup python bot.py > bot.log 2>&1 &
+4.11. Disable battery optimization for Termux:
+     Android Settings → Apps → Termux → Battery → “Unrestricted”.
+     (On Xiaomi/Huawei/Samsung also allow autostart.)
+4.12. You do not need to keep the VK app open — the bot works via API on its
+     own. You will see the results in the chat when you open VK.
+
+--------------------------------------------------------------------------------
+5. TROUBLESHOOTING CHECKLIST
+--------------------------------------------------------------------------------
+
+• Is the token copied WITHOUT “access_token=” and WITHOUT “&expires_in”?
+• Was the token obtained via vk.com (not another app)?
+• Does the IP used to obtain the token match the IP where the bot runs
+  (VPN off)?
+• Is “Allow user scripts” enabled in Tampermonkey?
+• Is aiohttp installed in Termux (pip install aiohttp)?
+• Do CHAT and GAME in the code match your chat and the game community?
+• Has the token “burned out”? (Try obtaining a new one.)
+
+================================================================================
+END OF INSTRUCTION / КОНЕЦ ИНСТРУКЦИИ
+================================================================================
